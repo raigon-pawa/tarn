@@ -109,6 +109,18 @@ async def main():
         await call("PATCH", f"/api/vms/{lin}", {"vcpus": 3, "memory_mib": 768, "autostart": True})
         await call("PATCH", f"/api/vms/{lin}", {"boot_from_disk": True})
 
+        # Grow disks: live through QEMU on the running VM, through the volume on the stopped one
+        for uuid, size in ((lin, 3), (win, 5)):
+            st, d = await call("GET", f"/api/vms/{uuid}")
+            tgt = next(x["target"] for x in d["disks"] if x["device"] == "disk")
+            await call("POST", f"/api/vms/{uuid}/disks/{tgt}/resize", {"size_gib": size - 2}, expect=400)  # shrink
+            await call("POST", f"/api/vms/{uuid}/disks/{tgt}/resize", {"size_gib": size})
+            st, d = await call("GET", f"/api/vms/{uuid}")
+            cap = next(x["capacity"] for x in d["disks"] if x["target"] == tgt)
+            print(f"[{'ok ' if cap == size * 1024**3 else 'BAD'}] disk {tgt} grown to {cap}")
+        await call("POST", f"/api/vms/{lin}/disks/vdz/resize", {"size_gib": 9}, expect=404)
+        await call("POST", f"/api/vms/{lin}/disks/sda/resize", {"size_gib": 9}, expect=404)  # the CD drive
+
         # Snapshots on the BIOS VM
         await call("POST", f"/api/vms/{bios}/snapshots", {"name": "clean", "description": "fresh"}, expect=201)
         await call("GET", f"/api/vms/{bios}/snapshots")

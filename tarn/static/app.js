@@ -637,6 +637,30 @@ tabs.hardware = (body, vm, uuid, reload) => {
         }, "Apply"));
     } else {
       image = h("span", { class: "mono" }, d.path || "–");
+      if (d.path) acts = h("button", {
+        class: "btn btn-sm", type: "button",
+        async onclick(ev) {
+          const btn = ev.currentTarget;
+          const curGiB = d.capacity ? d.capacity / 1024 ** 3 : 0;
+          const size = h("input", { type: "number", id: "grow-size", name: "size", value: Math.ceil(curGiB) + 16 });  // no min/required: they would block Cancel too
+          const { ok } = await dialog({
+            title: `Grow disk ${d.target}?`,
+            body: [
+              h("p", {}, d.capacity ? `It is ${fmt.bytes(d.capacity)} now. ` : "", "Disks can only grow, not shrink. ",
+                running ? "The guest sees the new size straight away" : "The guest sees the new size when it next starts",
+                ", but you still have to extend its partition and filesystem: Disk Management in Windows, growpart and resize2fs (or xfs_growfs) in Linux."),
+              h("div", { class: "field" }, h("label", { for: "grow-size" }, "New size (GiB)"), size),
+            ],
+            confirm: "Grow disk",
+          });
+          if (!ok) return;
+          await busy(btn, async () => {
+            await api("POST", `/api/vms/${uuid}/disks/${encodeURIComponent(d.target)}/resize`, { size_gib: +size.value });
+            toast(`Disk ${d.target} is now ${size.value} GiB`);
+            await rerender();
+          });
+        },
+      }, "Grow");
     }
     diskTable.tBodies[0].append(h("tr", {},
       h("td", {}, d.device === "cdrom" ? `CD/DVD (${d.target})` : `Disk (${d.target})`, d.boot_order ? h("div", { class: "muted", style: "font-size:13px" }, `boot ${d.boot_order}`) : null),

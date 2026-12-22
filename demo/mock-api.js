@@ -669,6 +669,18 @@
     vm.xml = null; save();
     return {};
   });
+  route("POST", "/api/vms/{id}/disks/{target}/resize", (p, b) => {
+    const vm = vmBy(p.id);
+    const d = vm.disks.find((x) => x.target === p.target && x.device === "disk" && x.path);
+    if (!d) throw notFound("Disk");
+    const size = Number((b || {}).size_gib);
+    if (!(size >= 1 && size <= 64 * 1024)) throw bad("Disk size must be between 1 GiB and 64 TiB");
+    const bytes = Math.floor(size * GiB);
+    if (bytes <= d.capacity) throw bad(`The disk is already ${(d.capacity / GiB).toFixed(1)} GiB. Disks can only grow; shrinking one would cut off the guest's data.`);
+    d.capacity = bytes;
+    vm.xml = null; save();
+    return { capacity: bytes };
+  });
   route("POST", "/api/vms/{id}/cards", (p, b) => {
     const vm = vmBy(p.id);
     if (vm.state !== "stopped" && vm.state !== "crashed") throw conflict("Shut the VM down to change its graphics card.");
