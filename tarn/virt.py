@@ -391,6 +391,46 @@ class Hypervisor:
             flags |= libvirt.VIR_DOMAIN_AFFECT_LIVE
         dom.updateDeviceFlags(domxml.cdrom_xml(target, drive["bus"] or "sata", path), flags)
 
+    def resize_disk(self, uuid: str, target: str, size_gib: float) -> dict:
+        """Grow one of the VM's disks to size_gib. Never shrinks: that would cut off the guest's data.
+
+        A running VM is resized through QEMU (blockResize), so the guest sees
+        the new size at once; a stopped one through its storage volume.
+        Either way the guest still has to grow its partition and filesystem.
+        """
+        try:
+            size_gib = float(size_gib)
+        except (TypeError, ValueError) as exc:
+            raise SpecError("Disk size must be a number") from exc
+        if not 1 <= size_gib <= 64 * 1024:
+            raise SpecError("Disk size must be between 1 GiB and 64 TiB")
+        new_bytes = int(size_gib * 1024**3)
+        dom = self.dom(uuid)
+        info = domxml.parse_domain(dom.XMLDesc(0))
+        disk = next((d for d in info["disks"] if d["target"] == target and d["device"] == "disk"), None)
+        if disk is None or not disk["path"]:
+            raise NotFound(f"No disk image '{target}'")
+        running = bool(dom.isActive())
+        vol = None
+        if not running:
+            try:
+                vol = self.conn.storageVolLookupByPath(disk["path"])
+            except libvirt.libvirtError as exc:
+                raise SpecError("This image isn't in a storage pool, so Tarn can't resize it while "
+                                "the VM is off. Start the VM and resize it then.") from exc
+        try:
+            current = dom.blockInfo(target, 0)[0]
+        except libvirt.libvirtError:
+            current = vol.info()[1] if vol is not None else None
+        if current is not None and new_bytes <= current:
+            raise SpecError(f"The disk is already {current / 1024**3:.1f} GiB. Disks can only grow; "
+                            "shrinking one would cut off the guest's data.")
+        if running:
+            dom.blockResize(target, new_bytes, libvirt.VIR_DOMAIN_BLOCK_RESIZE_BYTES)
+        else:
+            vol.resize(new_bytes, 0)  # without the SHRINK flag libvirt refuses to make it smaller
+        return {"capacity": new_bytes}
+
     def set_boot_disk_first(self, uuid: str) -> None:
         """After installing: boot from the hard disk and eject install media."""
         dom = self.dom(uuid)

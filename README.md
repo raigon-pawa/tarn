@@ -59,7 +59,7 @@ change freely. There is no build step, no database and no container runtime.
 |---|---|
 | **Overview** | Live CPU ridgelines for the host and every VM, plus memory, battery, CPU temperature and power profile |
 | **Create VM** | Linux, Windows and Other templates; new disk or import an existing image; install ISO plus VirtIO driver ISO; UEFI, Secure Boot and TPM 2.0; NAT or bridged networking |
-| **VM page** | Live charts, noVNC console (Ctrl+Alt+Del, paste-as-typing, full screen), CPU/memory, rename, autostart, CD swap, boot order, snapshots, raw XML editor |
+| **VM page** | Live charts, noVNC console (Ctrl+Alt+Del, paste-as-typing, full screen), CPU/memory, rename, autostart, CD swap, growing disks, boot order, snapshots, raw XML editor |
 | **GPU passthrough** | Attach every function of a card to one guest root port, CPU pinning to one L3 cluster, Looking Glass via `/dev/kvmfr0`, and a guard so two VMs never hold the same GPU at once |
 | **Storage** | Pools and volumes, ISO upload streamed straight into a libvirt volume, new disks |
 | **Host** | Readiness checklist with copy-paste fix commands, IOMMU groups, GPUs and their drivers, power and temperatures |
@@ -246,6 +246,7 @@ need the `X-Tarn: 1` header.
 | POST | `/api/vms/{uuid}/action` | `start`, `shutdown`, `reboot`, `reset`, `poweroff`, `pause`, `resume` |
 | GET | `/api/vms/{uuid}/stats` | Current numbers and 5-minute history |
 | POST | `/api/vms/{uuid}/media` | Insert or eject an ISO |
+| POST | `/api/vms/{uuid}/disks/{target}/resize` | Grow a disk image (`size_gib`), live if the VM is running |
 | POST / DELETE | `/api/vms/{uuid}/pci[/{address}]` | Attach or detach a PCI device |
 | GET / PUT | `/api/vms/{uuid}/xml` | Read or redefine the libvirt XML |
 | GET / POST | `/api/vms/{uuid}/snapshots` | List or take snapshots |
