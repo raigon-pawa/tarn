@@ -806,6 +806,61 @@ class Hypervisor:
                     log.warning("could not delete %s: %s", disk["path"], exc)
         return removed
 
+    def clone_vm(self, uuid: str, name: str) -> dict:
+        """Copy a shut-off VM: every disk image into a new volume next to it, then a new definition.
+
+        CD/DVD drives keep pointing at the same ISOs. The copy gets a new
+        UUID and MAC addresses, empty UEFI variables (the guest boots through
+        its fallback loader) and a fresh TPM. Snapshots are not copied.
+        """
+        if not domxml.NAME_RE.match(name):
+            raise SpecError("Name must be 1-63 characters: letters, digits, '.', '_' or '-'.")
+        dom = self.dom(uuid)
+        if dom.isActive():
+            raise Conflict("Shut the VM down before cloning it, so its disks are copied in a consistent state.")
+        conn = self.conn
+        try:
+            conn.lookupByName(name)
+            raise Conflict(f"A VM named '{name}' already exists.")
+        except libvirt.libvirtError:
+            pass
+        xml = dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE | libvirt.VIR_DOMAIN_XML_SECURE)
+        disks = list({d["path"]: d for d in domxml.parse_domain(xml)["disks"]
+                      if d["device"] == "disk" and d["path"]}.values())  # one copy per image
+        copies = []  # (source volume, its pool, new volume name)
+        for i, d in enumerate(disks):
+            try:
+                src = conn.storageVolLookupByPath(d["path"])
+            except libvirt.libvirtError as exc:
+                raise SpecError(f"{d['path']} isn't in a storage pool, so Tarn can't copy it.") from exc
+            pool = src.storagePoolLookupByVolume()
+            vol_name = f"{name}-disk{i}{os.path.splitext(src.name())[1]}"
+            try:  # check every name before the first (possibly long) copy starts
+                pool.storageVolLookupByName(vol_name)
+                raise Conflict(f"A disk named {vol_name} already exists in pool {pool.name()}.")
+            except libvirt.libvirtError:
+                pass
+            copies.append((src, pool, vol_name))
+
+        created: list[libvirt.virStorageVol] = []
+        try:
+            for src, pool, vol_name in copies:
+                fmt = self._volume_format(src.path()) or "raw"
+                vol_xml = (f"<volume><name>{vol_name}</name>"
+                           f"<capacity unit='bytes'>{src.info()[1]}</capacity>"
+                           f"<target><format type='{fmt}'/></target></volume>")
+                created.append(pool.createXMLFrom(vol_xml, src, 0))
+            paths = {d["path"]: vol.path() for d, vol in zip(disks, created)}
+            new = conn.defineXML(domxml.clone_domain(xml, name, paths))
+        except Exception:
+            for vol in created:
+                try:
+                    vol.delete(0)
+                except libvirt.libvirtError as exc:
+                    log.warning("could not remove %s after a failed clone: %s", vol.path(), exc)
+            raise
+        return {"uuid": new.UUIDString(), "disks": [vol.path() for vol in created]}
+
     # -- snapshots ------------------------------------------------------------
 
     def list_snapshots(self, uuid: str) -> list[dict]:

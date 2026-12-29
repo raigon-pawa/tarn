@@ -1,6 +1,6 @@
 """End-to-end API test against a running Tarn.
 
-Needs a reachable libvirtd (qemu:///system). Creates three throwaway VMs,
+Needs a reachable libvirtd (qemu:///system). Creates three throwaway VMs (and a clone),
 uploads a fake ISO, exercises lifecycle, console, media, snapshots and XML,
 then deletes everything (pass --keep to leave the VMs for poking around).
 
@@ -120,6 +120,22 @@ async def main():
             print(f"[{'ok ' if cap == size * 1024**3 else 'BAD'}] disk {tgt} grown to {cap}")
         await call("POST", f"/api/vms/{lin}/disks/vdz/resize", {"size_gib": 9}, expect=404)
         await call("POST", f"/api/vms/{lin}/disks/sda/resize", {"size_gib": 9}, expect=404)  # the CD drive
+
+        # Clone the stopped BIOS VM: own disk copy, name, UUID and MAC; refused while running
+        await call("POST", f"/api/vms/{lin}/clone", {"name": "clone-test"}, expect=409)  # running
+        await call("POST", f"/api/vms/{bios}/clone", {"name": "win11-test"}, expect=409)  # name taken
+        await call("POST", f"/api/vms/{bios}/clone", {"name": "bad name!"}, expect=400)
+        st, res = await call("POST", f"/api/vms/{bios}/clone", {"name": "clone-test"}, expect=201)
+        if st == 201:
+            st, a = await call("GET", f"/api/vms/{bios}")
+            st, b = await call("GET", f"/api/vms/{res['uuid']}")
+            disk = lambda vm: next(x for x in vm["disks"] if x["device"] == "disk")  # noqa: E731
+            good = (b["name"] == "clone-test" and b["state"] == "stopped"
+                    and disk(b)["path"] == res["disks"][0] != disk(a)["path"]
+                    and disk(b)["capacity"] == disk(a)["capacity"]
+                    and [n["mac"] for n in b["nics"]] != [n["mac"] for n in a["nics"]])
+            print(f"[{'ok ' if good else 'BAD'}] clone has its own disk {disk(b)['path']} and MAC")
+            await call("DELETE", f"/api/vms/{res['uuid']}?disks=1")
 
         # Snapshots on the BIOS VM
         await call("POST", f"/api/vms/{bios}/snapshots", {"name": "clean", "description": "fresh"}, expect=201)

@@ -218,6 +218,14 @@ async def vm_delete(request):
     return ok({"deleted_disks": removed})
 
 
+@routes.post("/api/vms/{uuid}/clone")
+async def vm_clone(request):
+    body = await request.json()
+    result = await run(request.app["hv"].clone_vm, request.match_info["uuid"],
+                       str(body.get("name", "")).strip())
+    return ok(result, 201)
+
+
 @routes.post("/api/vms/{uuid}/media")
 async def vm_media(request):
     body = await request.json()
