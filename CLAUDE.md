@@ -59,7 +59,7 @@ python3 -m tarn --config dev.toml check        # host readiness checklist
 ```
 
 The tests create and delete real VMs through libvirt, but only their own
-(`alpine-test`, `win11-test`, `bios-test`, `test-install.iso`), so they are
+(`alpine-test`, `win11-test`, `bios-test`, `clone-test`, `test-install.iso`), so they are
 safe next to other VMs. api_test.py passes in full on the Legion (Alpine 3.24,
 libvirt 12.3, QEMU 11.0, real KVM) as of 2026-10-20, run as a normal user in
 the libvirt group against a dev server. The desktop app is tested headless:

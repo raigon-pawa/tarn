@@ -624,6 +624,27 @@
     return { deleted_disks };
   }
 
+  function cloneVm(src, name) {
+    name = (name || "").trim();
+    if (!NAME_RE.test(name)) throw bad("Name must be 1-63 characters: letters, digits, '.', '_' or '-'.");
+    if (src.state !== "stopped" && src.state !== "crashed") throw conflict("Shut the VM down before cloning it, so its disks are copied in a consistent state.");
+    if (state.vms.some((v) => v.name === name)) throw conflict(`A VM named '${name}' already exists.`);
+    const vm = JSON.parse(JSON.stringify(src));
+    let i = 0;
+    const disks = [];
+    for (const d of vm.disks) {
+      if (d.device === "disk" && d.path) {
+        d.path = imgPath(`${name}-disk${i++}.qcow2`);
+        disks.push(d.path);
+      }
+    }
+    for (const n of vm.nics) n.mac = mac();
+    Object.assign(vm, { uuid: uuid4(), name, state: "stopped", started: null, autostart: false, snapshots: [], ip: null, guest: null, xml: null });
+    state.vms.push(vm);
+    save();
+    return { uuid: vm.uuid, disks };
+  }
+
   // ------------------------------------------------------------ router
 
   const routes = [];
@@ -656,6 +677,7 @@
   route("GET", "/api/vms/{id}", (p) => vmDetail(vmBy(p.id)));
   route("PATCH", "/api/vms/{id}", (p, b) => patchVm(vmBy(p.id), b || {}));
   route("DELETE", "/api/vms/{id}", (p, _b, q) => deleteVm(vmBy(p.id), q.get("disks") === "1"));
+  route("POST", "/api/vms/{id}/clone", (p, b) => cloneVm(vmBy(p.id), (b || {}).name));
   route("POST", "/api/vms/{id}/action", (p, b) => doAction(vmBy(p.id), (b || {}).action));
   route("GET", "/api/vms/{id}/stats", (p) => {
     const vm = vmBy(p.id);

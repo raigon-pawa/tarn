@@ -427,11 +427,46 @@ views.vm = async (main, uuid, tab = "overview") => {
     } catch (e) { toast(e.message, "error"); }
   }
 
+  let cloning = false;  // lives outside renderHead (which reruns every 3 s); hides Start while disks are copied
+  async function cloneVm() {
+    const disks = vm.disks.filter((d) => d.device === "disk" && d.path);
+    const fresh = ["new MAC addresses"];
+    if (vm.firmware === "efi") fresh.push("empty UEFI variables");
+    if (vm.tpm) fresh.push(vm.os_type === "windows" ? "a fresh TPM, so BitLocker will ask for its recovery key" : "a fresh TPM");
+    const name = h("input", { type: "text", id: "clone-name", name: "name", value: `${vm.name}-clone`, autocomplete: "off", spellcheck: "false" });
+    const { ok } = await dialog({
+      title: `Clone ${vm.name}?`,
+      body: [
+        h("p", {}, disks.length ? `Tarn copies ${disks.length === 1 ? "its disk" : `its ${disks.length} disks`} into the same storage pool, which can take a while for a big image. ` : "",
+          `The copy gets ${fresh.slice(0, -1).join(", ")}${fresh.length > 1 ? " and " : ""}${fresh[fresh.length - 1]}. Snapshots are not copied.`),
+        h("p", { class: "muted" }, vm.os_type === "windows"
+          ? "Inside, it is still the same Windows install with the same computer name. Rename it, or run sysprep before cloning if both will join a domain."
+          : "Inside, it keeps the same hostname, SSH host keys and /etc/machine-id. Change them if both copies will be on the network at once."),
+        h("div", { class: "field" }, h("label", { for: "clone-name" }, "Name of the copy"), name),
+      ],
+      confirm: "Clone",
+    });
+    if (!ok) return;
+    const newName = name.value.trim();
+    cloning = true;
+    renderHead();
+    try {
+      const res = await api("POST", `/api/vms/${uuid}/clone`, { name: newName });
+      toast(`Cloned ${vm.name} as ${newName}`);
+      location.hash = `#/vm/${res.uuid}`;
+    } catch (e) {
+      if (e.message !== "Signed out") toast(e.message, "error");
+    } finally {
+      cloning = false;
+      renderHead();
+    }
+  }
+
   function renderHead() {
     const ips = (vm.ips || []).map((ip) => ip.addr);
     const st = vm.state;
     const actions = [];
-    if (st === "stopped" || st === "crashed") actions.push(action("start", "Start", { cls: "btn btn-primary" }));
+    if ((st === "stopped" || st === "crashed") && !cloning) actions.push(action("start", "Start", { cls: "btn btn-primary" }));
     if (st === "running") {
       actions.push(h("a", { class: "btn btn-primary", href: `#/vm/${uuid}/console` }, "Open console"));
       actions.push(action("shutdown", "Shut down"));
@@ -446,7 +481,9 @@ views.vm = async (main, uuid, tab = "overview") => {
     }
     if (st === "stopping") actions.push(action("poweroff", "Force off", { cls: "btn btn-danger", confirm: ["Force off this VM?", "It is already shutting down. Forcing it off may lose unsaved data."] }));
     actions.push(h("span", { style: "flex:1" }));
-    actions.push(h("button", { class: "btn btn-danger", type: "button", onclick: deleteVm }, "Delete"));
+    if (st === "stopped" || st === "crashed") actions.push(h("button", { class: "btn", type: "button", disabled: cloning, onclick: cloneVm },
+      cloning ? [h("span", { class: "busy", "aria-hidden": "true" }), "Cloning…"] : "Clone"));
+    actions.push(h("button", { class: "btn btn-danger", type: "button", disabled: cloning, onclick: deleteVm }, "Delete"));
 
     put(head, h("div", { class: "wrap" },
       h("div", { class: "crumbs" }, h("a", { href: "#/" }, "Overview")),

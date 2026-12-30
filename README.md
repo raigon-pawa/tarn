@@ -59,7 +59,7 @@ change freely. There is no build step, no database and no container runtime.
 |---|---|
 | **Overview** | Live CPU ridgelines for the host and every VM, plus memory, battery, CPU temperature and power profile |
 | **Create VM** | Linux, Windows and Other templates; new disk or import an existing image; install ISO plus VirtIO driver ISO; UEFI, Secure Boot and TPM 2.0; NAT or bridged networking |
-| **VM page** | Live charts, noVNC console (Ctrl+Alt+Del, paste-as-typing, full screen), CPU/memory, rename, autostart, CD swap, growing disks, boot order, snapshots, raw XML editor |
+| **VM page** | Live charts, noVNC console (Ctrl+Alt+Del, paste-as-typing, full screen), CPU/memory, rename, clone, autostart, CD swap, growing disks, boot order, snapshots, raw XML editor |
 | **GPU passthrough** | Attach every function of a card to one guest root port, CPU pinning to one L3 cluster, Looking Glass via `/dev/kvmfr0`, and a guard so two VMs never hold the same GPU at once |
 | **Storage** | Pools and volumes, ISO upload streamed straight into a libvirt volume, new disks |
 | **Host** | Readiness checklist with copy-paste fix commands, IOMMU groups, GPUs and their drivers, power and temperatures |
@@ -141,7 +141,7 @@ python3 -m tarn --config dev.toml serve       # http://127.0.0.1:8006
 ### Tests
 
 The tests run against a real libvirtd, not mocks. They create and remove only
-their own throwaway VMs (`alpine-test`, `win11-test`, `bios-test`), so they
+their own throwaway VMs (`alpine-test`, `win11-test`, `bios-test`, `clone-test`), so they
 are safe to run next to existing guests.
 
 ```sh
@@ -245,6 +245,7 @@ need the `X-Tarn: 1` header.
 | GET / PATCH / DELETE | `/api/vms/{uuid}` | Details / rename, resources, autostart, boot order / delete (`?disks=1`) |
 | POST | `/api/vms/{uuid}/action` | `start`, `shutdown`, `reboot`, `reset`, `poweroff`, `pause`, `resume` |
 | GET | `/api/vms/{uuid}/stats` | Current numbers and 5-minute history |
+| POST | `/api/vms/{uuid}/clone` | Copy a shut-off VM and its disks under a new `name` |
 | POST | `/api/vms/{uuid}/media` | Insert or eject an ISO |
 | POST | `/api/vms/{uuid}/disks/{target}/resize` | Grow a disk image (`size_gib`), live if the VM is running |
 | POST / DELETE | `/api/vms/{uuid}/pci[/{address}]` | Attach or detach a PCI device |

@@ -482,6 +482,44 @@ def set_resources(xml: str, vcpus: int | None, memory_mib: int | None) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
+def clone_domain(xml: str, name: str, disk_paths: dict[str, str]) -> str:
+    """Turn a VM's inactive XML into a definition for a copy of it called name.
+
+    disk_paths maps each copied image's old path to its new one. libvirt
+    fills in what has to be unique per VM: a new UUID, new MAC addresses
+    (so the copy gets its own DHCP lease) and its own firmware variables
+    file. A new UUID also means fresh swtpm state, since that is kept per UUID.
+    """
+    root = ET.fromstring(xml)
+    root.find("name").text = name
+    uuid = root.find("uuid")
+    if uuid is not None:
+        root.remove(uuid)
+    os_el = root.find("os")
+    nvram = os_el.find("nvram") if os_el is not None else None
+    if nvram is not None:
+        os_el.remove(nvram)
+    for disk in root.findall("devices/disk"):
+        src = disk.find("source")
+        if src is not None and src.get("file") in disk_paths:
+            src.set("file", disk_paths[src.get("file")])
+        elif src is not None and src.get("dev") in disk_paths:
+            src.set("dev", disk_paths[src.get("dev")])
+    for nic in root.findall("devices/interface"):
+        mac = nic.find("mac")
+        if mac is not None:
+            nic.remove(mac)
+        tgt = nic.find("target")  # a fixed tap name (vnet0) would clash with the original's
+        if tgt is not None:
+            nic.remove(tgt)
+    for gfx in root.findall("devices/graphics"):
+        if gfx.get("autoport") == "no" or (gfx.get("port") not in (None, "-1") and gfx.get("autoport") != "yes"):
+            gfx.attrib.pop("port", None)
+            gfx.attrib.pop("tlsPort", None)
+            gfx.set("autoport", "yes")
+    return ET.tostring(root, encoding="unicode")
+
+
 def pci_hostdev_xml(address: str) -> str:
     dom, bus, rest = address.split(":")
     slot, func = rest.split(".")
