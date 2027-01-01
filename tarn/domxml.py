@@ -327,6 +327,28 @@ def cdrom_xml(target: str, bus: str, path: str | None) -> str:
     return ET.tostring(disk, encoding="unicode")
 
 
+def data_disk_xml(path: str, fmt: str, target: str, bus: str, kvm: bool) -> str:
+    """An extra disk image for an existing VM, with the same driver options build_domain uses."""
+    disk = ET.Element("disk", type="file", device="disk")
+    drv = {"name": "qemu", "type": fmt, "discard": "unmap"}
+    if kvm:
+        drv["cache"] = "none"
+        drv["io"] = "native"
+    _sub(disk, "driver", **drv)
+    _sub(disk, "source", file=path)
+    _sub(disk, "target", dev=target, bus=bus)
+    return ET.tostring(disk, encoding="unicode")
+
+
+def free_disk_target(used: set[str], bus: str) -> str:
+    """The first unused device name for a bus: vdb, vdc, ... for virtio, sdb, sdc, ... for SATA."""
+    prefix = "vd" if bus == "virtio" else "sd"
+    name = next((prefix + c for c in "abcdefghijklmnopqrstuvwxyz" if prefix + c not in used), None)
+    if name is None:
+        raise SpecError("This VM has no free disk names left on that bus.")
+    return name
+
+
 # --------------------------------------------------------------------------
 # Parsing
 # --------------------------------------------------------------------------

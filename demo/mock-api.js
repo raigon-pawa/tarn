@@ -691,6 +691,34 @@
     vm.xml = null; save();
     return {};
   });
+  route("POST", "/api/vms/{id}/disks", (p, b) => {
+    const vm = vmBy(p.id);
+    b = b || {};
+    const first = vm.disks.find((d) => d.device === "disk" && d.bus);
+    const bus = (first ? first.bus : vm.os_type === "windows" ? "sata" : "virtio") === "virtio" ? "virtio" : "sata";
+    const prefix = bus === "virtio" ? "vd" : "sd";
+    const letter = [..."abcdefghijklmnopqrstuvwxyz"].find((c) => !vm.disks.some((d) => d.target === prefix + c));
+    if (!letter) throw bad("This VM has no free disk names left on that bus.");
+    let path, capacity;
+    if (b.path) {
+      const user = usedBy(b.path);
+      if (user) throw conflict(`That disk is already attached to VM '${user}'.`);
+      const im = state.extraImages.find((i) => imgPath(i.name) === b.path);
+      if (!im) throw bad("Pick an image from one of the storage pools.");
+      state.extraImages = state.extraImages.filter((i) => i !== im);
+      path = b.path; capacity = im.capacity;
+    } else {
+      const size = Number(b.size_gib);
+      if (!(size >= 1 && size <= 64 * 1024)) throw bad("Disk size must be between 1 GiB and 64 TiB");
+      let i = 1;
+      while (usedBy(imgPath(`${vm.name}-disk${i}.qcow2`)) || state.extraImages.some((x) => x.name === `${vm.name}-disk${i}.qcow2`)) i++;
+      path = imgPath(`${vm.name}-disk${i}.qcow2`); capacity = Math.floor(size * GiB);
+    }
+    vm.disks.push({ device: "disk", target: prefix + letter, bus, path, capacity, boot_order: null });
+    vm.xml = null; save();
+    const live = vm.state !== "stopped" && vm.state !== "crashed";
+    return { target: prefix + letter, bus, path, applies_after_restart: live && bus !== "virtio" };
+  });
   route("POST", "/api/vms/{id}/disks/{target}/resize", (p, b) => {
     const vm = vmBy(p.id);
     const d = vm.disks.find((x) => x.target === p.target && x.device === "disk" && x.path);
