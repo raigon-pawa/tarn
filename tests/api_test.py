@@ -121,6 +121,24 @@ async def main():
         await call("POST", f"/api/vms/{lin}/disks/vdz/resize", {"size_gib": 9}, expect=404)
         await call("POST", f"/api/vms/{lin}/disks/sda/resize", {"size_gib": 9}, expect=404)  # the CD drive
 
+        # Add disks: hot-plugged VirtIO on the running Linux VM, SATA in the stopped Windows VM's definition
+        await call("POST", f"/api/vms/{lin}/disks", {"size_gib": 0}, expect=400)
+        await call("POST", f"/api/vms/{lin}/disks", {}, expect=400)
+        st, res = await call("POST", f"/api/vms/{lin}/disks", {"size_gib": 1}, expect=201)
+        if st == 201:
+            st, d = await call("GET", f"/api/vms/{lin}")
+            new = next((x for x in d["disks"] if x["target"] == res["target"]), None)
+            good = (res["bus"] == "virtio" and not res["applies_after_restart"] and new
+                    and new["path"] == res["path"] and new["capacity"] == 1024**3)
+            print(f"[{'ok ' if good else 'BAD'}] disk {res['target']} hot-plugged into the running VM")
+            await call("POST", f"/api/vms/{win}/disks", {"path": res["path"]}, expect=409)  # in use
+        st, res = await call("POST", f"/api/vms/{win}/disks", {"size_gib": 1}, expect=201)
+        if st == 201:
+            st, d = await call("GET", f"/api/vms/{win}")
+            good = res["bus"] == "sata" and any(x["target"] == res["target"] and x["bus"] == "sata" for x in d["disks"])
+            print(f"[{'ok ' if good else 'BAD'}] SATA disk {res['target']} added to the stopped Windows VM")
+        await call("POST", f"/api/vms/{win}/disks", {"path": iso_path}, expect=400)  # an ISO, not a disk
+
         # Clone the stopped BIOS VM: own disk copy, name, UUID and MAC; refused while running
         await call("POST", f"/api/vms/{lin}/clone", {"name": "clone-test"}, expect=409)  # running
         await call("POST", f"/api/vms/{bios}/clone", {"name": "win11-test"}, expect=409)  # name taken

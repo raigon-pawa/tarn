@@ -431,6 +431,65 @@ class Hypervisor:
             vol.resize(new_bytes, 0)  # without the SHRINK flag libvirt refuses to make it smaller
         return {"capacity": new_bytes}
 
+    def add_disk(self, uuid: str, size_gib=None, path: str | None = None, pool_name: str | None = None) -> dict:
+        """Give a VM one more disk: a new empty qcow2 image (size_gib) or an unused volume (path).
+
+        The disk goes on the same bus as the VM's first disk, so a Windows
+        guest without VirtIO drivers can still see it. On a running VM a
+        VirtIO disk is hot-plugged; SATA can't be, so it is added to the
+        definition and shows up at the next start.
+        """
+        if (size_gib is None) == (not path):
+            raise SpecError("Give either a size for a new disk or an existing image.")
+        dom = self.dom(uuid)
+        conn = self.conn
+        info = domxml.parse_domain(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE))
+        first = next((d for d in info["disks"] if d["device"] == "disk" and d["bus"]), None)
+        bus = first["bus"] if first else ("sata" if info["os_type"] == "windows" else "virtio")
+        if bus != "virtio":  # SATA, or anything else (IDE, SCSI) Tarn's templates never make
+            bus = "sata"
+        target = domxml.free_disk_target({d["target"] for d in info["disks"] if d["target"]}, bus)
+
+        created = None
+        if path:
+            try:
+                vol = conn.storageVolLookupByPath(path)
+            except libvirt.libvirtError as exc:
+                raise SpecError("Pick an image from one of the storage pools.") from exc
+            fmt = self._volume_format(path)
+            if fmt is None or vol.storagePoolLookupByVolume().name() == self.storage_cfg["iso_pool"]:
+                raise SpecError(f"{vol.name()} isn't a disk image Tarn can attach.")
+            in_use = self._paths_in_use().get(path)
+            if in_use:
+                raise Conflict(f"That disk is already attached to VM '{in_use}'.")
+        else:
+            try:
+                size_gib = float(size_gib)
+            except (TypeError, ValueError) as exc:
+                raise SpecError("Disk size must be a number") from exc
+            if not 1 <= size_gib <= 64 * 1024:
+                raise SpecError("Disk size must be between 1 GiB and 64 TiB")
+            pool = conn.storagePoolLookupByName(pool_name or self.storage_cfg["images_pool"])
+            taken = set(pool.listVolumes())
+            vol_name = next(n for n in (f"{dom.name()}-disk{i}.qcow2" for i in range(1, 1000)) if n not in taken)
+            created = pool.createXML(
+                f"<volume><name>{vol_name}</name>"
+                f"<capacity unit='bytes'>{int(size_gib * 1024**3)}</capacity>"
+                "<target><format type='qcow2'/></target></volume>", 0)
+            path, fmt = created.path(), "qcow2"
+
+        active = bool(dom.isActive())
+        live = active and bus == "virtio"
+        flags = libvirt.VIR_DOMAIN_AFFECT_CONFIG | (libvirt.VIR_DOMAIN_AFFECT_LIVE if live else 0)
+        try:
+            dom.attachDeviceFlags(domxml.data_disk_xml(path, fmt, target, bus, self.caps().virt_type == "kvm"), flags)
+        except libvirt.libvirtError:
+            if created is not None:
+                created.delete(0)
+            raise
+        return {"target": target, "bus": bus, "path": path,
+                "applies_after_restart": active and not live}
+
     def set_boot_disk_first(self, uuid: str) -> None:
         """After installing: boot from the hard disk and eject install media."""
         dom = self.dom(uuid)

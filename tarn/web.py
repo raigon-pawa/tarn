@@ -234,6 +234,14 @@ async def vm_media(request):
     return ok()
 
 
+@routes.post("/api/vms/{uuid}/disks")
+async def vm_disk_add(request):
+    body = await request.json()
+    result = await run(request.app["hv"].add_disk, request.match_info["uuid"], body.get("size_gib"),
+                       str(body.get("path") or "").strip() or None, body.get("pool") or None)
+    return ok(result, 201)
+
+
 @routes.post("/api/vms/{uuid}/disks/{target}/resize")
 async def vm_disk_resize(request):
     body = await request.json()

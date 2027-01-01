@@ -715,6 +715,54 @@ tabs.hardware = (body, vm, uuid, reload) => {
       }
     }).catch(() => {});
   }
+  const addDisk = h("button", {
+    class: "btn", type: "button",
+    async onclick(ev) {
+      const btn = ev.currentTarget;
+      let meta;
+      try { meta = await GET("/api/meta"); } catch (e) { toast(e.message, "error"); return; }
+      const opt = (value, label, selected) => h("option", { value, selected: !!selected }, label);
+      const mode = (value, label, checked) => h("label", {}, h("input", { type: "radio", name: "adddiskmode", value, checked }), label);
+      const seg = h("div", { class: "seg", role: "radiogroup", "aria-label": "Disk" },
+        mode("new", "New disk", true), mode("existing", "Use an existing image"));
+      const size = h("input", { type: "number", id: "add-size", name: "size", value: 32 });  // no min/required: they would block Cancel too
+      const pool = h("select", { id: "add-pool" }, meta.pools.filter((p) => p.active).map((p) =>
+        opt(p.name, `${p.name}${p.available ? `, ${fmt.gib(p.available)} free` : ""}`, p.name === meta.default_pool)));
+      const image = h("select", { id: "add-image" },
+        meta.images.length ? meta.images.map((i) => opt(i.path, `${i.name} (${i.format || "?"}, ${fmt.bytes(i.capacity)})`))
+          : [opt("", "No unused images found")]);
+      const newPart = h("div", { class: "row2" },
+        h("div", { class: "field" }, h("label", { for: "add-size" }, "Size (GiB)"), size),
+        h("div", { class: "field" }, h("label", { for: "add-pool" }, "Storage pool"), pool));
+      const existingPart = h("div", { class: "field", hidden: true }, h("label", { for: "add-image" }, "Disk image"), image);
+      seg.addEventListener("change", () => {
+        const existing = seg.querySelector("input:checked").value === "existing";
+        newPart.hidden = existing;
+        existingPart.hidden = !existing;
+      });
+      const first = vm.disks.find((d) => d.device === "disk" && d.bus);  // the bus add_disk picks in virt.py
+      const sata = (first ? first.bus : vm.os_type === "windows" ? "sata" : "virtio") !== "virtio";
+      const { ok } = await dialog({
+        title: "Add a disk",
+        body: [
+          h("p", {}, "The disk goes on the same bus as the VM's first disk. ",
+            running ? (sata ? "SATA disks can't be added to a running VM, so it shows up the next time the VM starts. "
+              : "It is plugged in straight away. ") : "",
+            "The guest still has to partition and format it."),
+          seg, newPart, existingPart,
+        ],
+        confirm: "Add disk",
+      });
+      if (!ok) return;
+      const existing = seg.querySelector("input:checked").value === "existing";
+      await busy(btn, async () => {
+        const res = await api("POST", `/api/vms/${uuid}/disks`,
+          existing ? { path: image.value } : { size_gib: +size.value, pool: pool.value });
+        toast(`Disk ${res.target} added.${res.applies_after_restart ? " It shows up the next time the VM starts." : ""}`);
+        await rerender();
+      });
+    },
+  }, "Add disk");
   const bootDisk = h("button", {
     class: "btn", type: "button",
     async onclick(ev) {
@@ -858,7 +906,7 @@ tabs.hardware = (body, vm, uuid, reload) => {
         h("p", { class: "muted", style: "margin-top:12px;font-size:14px" }, "Change these in the XML tab."))),
     h("div", {},
       h("div", { class: "panel" }, h("h3", {}, "Disks and drives"), h("div", { class: "table-scroll" }, diskTable),
-        h("div", { style: "margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, bootDisk,
+        h("div", { style: "margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap" }, addDisk, bootDisk,
           h("span", { class: "muted", style: "font-size:14px" }, "Use after installing, so the VM stops booting the installer."))),
       h("div", { class: "panel" }, h("h3", {}, "Network"), h("div", { class: "table-scroll" }, nicTable)),
       h("div", { class: "panel" }, h("h3", {}, "Graphics card passthrough"), cardList,
